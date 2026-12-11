@@ -603,8 +603,9 @@ class InteractionState:
             self.router.left_keys = {"page_down", "right", "down"}
             self.router.right_keys = {"page_up", "left", "up"}
             self.router.capture_action = None
+            self.config["pinch_click_enabled"] = True
             self.save_config()
-            self.notify("Common presentation-remote bindings restored.")
+            self.notify("Common remote bindings and pinch clicking restored.")
 
         # Native-file imports are queued and completed by the background worker.
         elif action in {"import_image", "import_pptx"}:
