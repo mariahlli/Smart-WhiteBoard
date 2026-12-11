@@ -32,15 +32,6 @@ def bgr_to_hsv(frame: np.ndarray) -> np.ndarray:
     return np.stack((h, s, v), axis=-1).astype(np.uint8)
 
 
-def bgr_to_ycbcr(frame: np.ndarray) -> np.ndarray:
-    """Full-range BGR to Y/Cb/Cr transform for the secondary skin mode."""
-    b, g, r = np.moveaxis(frame.astype(np.float32), -1, 0)
-    y = 0.299 * r + 0.587 * g + 0.114 * b
-    cb = 128.0 - 0.168736 * r - 0.331264 * g + 0.5 * b
-    cr = 128.0 + 0.5 * r - 0.418688 * g - 0.081312 * b
-    return np.clip(np.stack((y, cb, cr), axis=-1), 0, 255).astype(np.uint8)
-
-
 def threshold_mask(channels: np.ndarray, lower: np.ndarray, upper: np.ndarray) -> np.ndarray:
     """Multi-channel inclusive threshold; supports circular HSV hue ranges."""
     lower, upper = np.asarray(lower), np.asarray(upper)
@@ -198,49 +189,16 @@ def largest_blob(mask: np.ndarray, min_area: int = 1) -> Detection | None:
     return blobs[0] if blobs else None
 
 
-def _skin_tip(detection: Detection) -> Detection:
-    """Estimate the raised fingertip from the upper narrow part of a hand blob.
-
-    A whole-hand centroid lies near the palm and moves sluggishly. Averaging
-    only the upper 16% gives a responsive pointing tip while remaining more
-    stable than selecting a single topmost pixel.
-    """
-    ys, xs = np.nonzero(detection.mask)
-    if not len(xs):
-        return detection
-    x0, y0, x1, y1 = detection.bbox
-    band = max(3.0, (y1 - y0 + 1) * 0.16)
-    selected = ys <= y0 + band
-    if selected.sum() >= 2:
-        return Detection((float(xs[selected].mean()), float(ys[selected].mean())),
-                        detection.bbox, detection.area, detection.mask)
-    return detection
-
-
 def segment_pointer(
     frame: np.ndarray,
     lower: np.ndarray,
     upper: np.ndarray,
-    mode: str = "marker",
     min_area: int = 45,
     preferred_point: tuple[float, float] | None = None,
 ) -> tuple[Detection | None, np.ndarray, np.ndarray]:
     """Detect a pointer with temporal candidate selection and sparse-mask fallback."""
     hsv = bgr_to_hsv(frame)
-    if mode == "skin":
-        ycbcr = bgr_to_ycbcr(frame)
-        h, s, v = hsv[..., 0], hsv[..., 1], hsv[..., 2]
-        y, cb, cr = ycbcr[..., 0], ycbcr[..., 1], ycbcr[..., 2]
-        b, g, r = np.moveaxis(frame.astype(np.int16), -1, 0)
-        hsv_skin = ((h <= 32) | (h >= 170)) & (s >= 18) & (v >= 35)
-        ycc_skin = (y >= 35) & (cb >= 72) & (cb <= 138) & (cr >= 128) & (cr <= 185)
-        rgb_skin = ((r > 45) & (g > 25) & (b > 15) & (r > g) & (r > b) &
-                    ((np.maximum(np.maximum(r, g), b) - np.minimum(np.minimum(r, g), b)) > 12) &
-                    (np.abs(r - g) > 6))
-        raw = (ycc_skin & (hsv_skin | rgb_skin)).astype(np.uint8)
-        min_area = max(min_area, 80)
-    else:
-        raw = threshold_mask(hsv, lower, upper)
+    raw = threshold_mask(hsv, lower, upper)
     cleaned = clean_mask(raw)
 
     # Opening alone preserves thin tips that open-close can remove. Raw mask is
@@ -260,8 +218,6 @@ def segment_pointer(
         detection = max(candidates, key=score)
     else:
         detection = candidates[0]
-    if mode == "skin":
-        detection = _skin_tip(detection)
     return detection, cleaned, hsv
 
 

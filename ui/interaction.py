@@ -220,6 +220,7 @@ class InteractionState:
             "detection_mode": self.config.get("detection_mode", "hand"),
             "hsv_lower": self.config.get("hsv_lower", [88, 81, 43]),
             "hsv_upper": self.config.get("hsv_upper", [159, 255, 255]),
+            "pinch_click_enabled": self.config.get("pinch_click_enabled", True),
             "min_area": self.config.get("min_area", 45),
             "remote_left_keys": sorted(self.router.left_keys),
             "remote_right_keys": sorted(self.router.right_keys),
@@ -624,7 +625,10 @@ class InteractionState:
                 deck.active = True
                 self.drawing = False
                 self._set_fullscreen(True)
-                self.notify("Presenting — pinch to draw, remote Previous/Next to navigate, Escape to exit.", 5)
+                if self.config.get("pinch_click_enabled", True):
+                    self.notify("Presenting — pinch or remote Previous/Next to navigate, Escape to exit.", 5)
+                else:
+                    self.notify("Presenting — remote controls navigate, Escape to exit.", 5)
 
         # Presentation navigation and slide-ink controls.
         elif action == "presentation_exit":
@@ -793,6 +797,7 @@ class InteractionState:
         self.config["hsv_lower"] = [88, 81, 43]
         self.config["hsv_upper"] = [159, 255, 255]
         self.config["min_area"] = 45
+        self.config["pinch_click_enabled"] = True
         self.router.left_keys, self.router.right_keys = {"page_down", "right", "down"}, {"page_up", "left", "up"}
         self.router.capture_action = None
         self.activate("reset_objects")

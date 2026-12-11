@@ -47,7 +47,7 @@ Missing LibreOffice, invalid images, corrupt decks, conversion failures, and emp
 
 ## Tracking and remote
 
-- **Settings → Pointer**: Hand + Fingers is the default. The index finger controls the cursor; thumb/index pinch clicks. Marker color mode remains available with sampling, auto-tune, and HSV controls.
+- **Settings → Pointer**: Hand + Fingers is the default. The index finger controls the cursor; thumb/index pinch clicks until a remote key is rebound. Marker color mode remains available with sampling, auto-tune, and HSV controls.
 - **Home → Calibrate**: click the four projected board corners. The app auto-orders them, calculates the homography, displays RMSE, and saves the configuration.
 - **Settings → Camera**: cycle Synthetic → camera 0 → 1 → 2 and configure flips. Recalibrate afterward.
 - **Settings → Remote**: inspect and rebind both remote buttons. Previous/right-click moves back during presentations.

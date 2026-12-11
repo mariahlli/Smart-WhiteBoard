@@ -164,7 +164,9 @@ class WhiteboardApplication:
             self.state.last_remote_event = event
             action = self.router.route(event)
             if action == "captured":
+                self.config["pinch_click_enabled"] = False
                 self.state.save_config()
+                self.previous_pinch = False
                 self.state.notify(f"Bound '{event.name}' successfully.", 5)
             elif action == "left":
                 self.state.left_click()
@@ -209,7 +211,7 @@ class WhiteboardApplication:
         else:
             detection, mask, _ = segment_pointer(
                 frame, np.asarray(self.config["hsv_lower"]), np.asarray(self.config["hsv_upper"]),
-                "marker", self.config.get("min_area", 45), preferred_point=self.last_camera_point,
+                self.config.get("min_area", 45), preferred_point=self.last_camera_point,
             )
         self.last_detection, self.last_mask = detection, mask
         self.state.current_detection = detection
@@ -235,7 +237,8 @@ class WhiteboardApplication:
             self.state.mapping_status = mapping
             self.state.set_pointer(stable, f"Camera {self.fps:.0f} FPS")
         pinch = bool(detection is not None and getattr(detection, "pinch", False))
-        if camera_controls and self.state.pointer is not None:
+        pinch_click_enabled = self.config.get("pinch_click_enabled", True)
+        if pinch_click_enabled and camera_controls and self.state.pointer is not None:
             if pinch and not self.previous_pinch:
                 self.state.left_click()
             elif self.previous_pinch and not pinch:
