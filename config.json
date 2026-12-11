@@ -4,24 +4,28 @@
   "flip_vertical": false,
   "detection_mode": "hand",
   "hsv_lower": [
-    89,
-    59,
-    51
+    88,
+    81,
+    43
   ],
   "hsv_upper": [
-    165,
+    159,
     255,
     255
   ],
   "min_area": 45,
-  "pinch_click_enabled": false,
+  "pinch_click_enabled": true,
   "board_width": 1280,
   "board_height": 720,
   "remote_left_keys": [
-    "left"
+    "down",
+    "page_down",
+    "right"
   ],
   "remote_right_keys": [
-    "right"
+    "left",
+    "page_up",
+    "up"
   ],
   "calibration": null
 }
