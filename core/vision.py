@@ -1,96 +1,35 @@
-"""Vectorized color segmentation, morphology, blobs, and stabilization.
-
-No OpenCV image-processing functions are used in this module. OpenCV's HSV
-convention is used: H in [0, 179], S and V in [0, 255].
-"""
+"""OpenCV color segmentation, morphology, blobs, and pointer stabilization."""
 from __future__ import annotations
 
 from dataclasses import dataclass
+import cv2
 import numpy as np
 
 
 def bgr_to_hsv(frame: np.ndarray) -> np.ndarray:
-    """Convert uint8 BGR to uint8 HSV using vectorized NumPy arithmetic."""
+    """Convert a uint8 BGR frame to OpenCV-range HSV."""
     if frame.dtype != np.uint8 or frame.ndim != 3 or frame.shape[2] != 3:
         raise ValueError("Expected an HxWx3 uint8 BGR image")
-    b, g, r = np.moveaxis(frame.astype(np.float32) / 255.0, -1, 0)
-    maximum = np.maximum(np.maximum(r, g), b)
-    minimum = np.minimum(np.minimum(r, g), b)
-    delta = maximum - minimum
-    hue = np.zeros_like(maximum)
-    nonzero = delta > 1e-7
-    red = nonzero & (maximum == r)
-    green = nonzero & (maximum == g) & ~red
-    blue = nonzero & ~(red | green)
-    hue[red] = (60.0 * ((g[red] - b[red]) / delta[red])) % 360.0
-    hue[green] = 60.0 * ((b[green] - r[green]) / delta[green] + 2.0)
-    hue[blue] = 60.0 * ((r[blue] - g[blue]) / delta[blue] + 4.0)
-    saturation = np.divide(delta, maximum, out=np.zeros_like(delta), where=maximum > 1e-7)
-    h = np.rint(hue / 2.0) % 180
-    s = np.clip(np.rint(saturation * 255.0), 0, 255)
-    v = np.clip(np.rint(maximum * 255.0), 0, 255)
-    return np.stack((h, s, v), axis=-1).astype(np.uint8)
+    return cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
 
 
 def threshold_mask(channels: np.ndarray, lower: np.ndarray, upper: np.ndarray) -> np.ndarray:
     """Multi-channel inclusive threshold; supports circular HSV hue ranges."""
-    lower, upper = np.asarray(lower), np.asarray(upper)
-    mask = np.ones(channels.shape[:2], dtype=bool)
-    for channel in range(channels.shape[2]):
-        lo, hi = int(lower[channel]), int(upper[channel])
-        values = channels[..., channel]
-        if channel == 0 and channels.shape[2] == 3 and lo > hi:
-            mask &= (values >= lo) | (values <= hi)
-        else:
-            mask &= (values >= lo) & (values <= hi)
-    return mask.astype(np.uint8)
-
-
-def _morphology(mask: np.ndarray, kernel_size: int, maximum: bool) -> np.ndarray:
-    """Separable square morphology using only vectorized shifted slices.
-
-    A square min/max filter equals a horizontal pass followed by a vertical
-    pass. This avoids a large 3-D sliding-window allocation and is much faster
-    on camera frames while remaining entirely NumPy-owned.
-    """
-    if kernel_size % 2 != 1 or kernel_size < 1:
-        raise ValueError("Kernel size must be a positive odd number")
-    pad = kernel_size // 2
-    binary = (mask > 0).astype(np.uint8)
-    padded = np.pad(binary, ((0, 0), (pad, pad)), mode="constant")
-    horizontal = binary if pad == 0 else (np.zeros_like(binary) if maximum else np.ones_like(binary))
-    for offset in range(kernel_size):
-        shifted = padded[:, offset:offset + binary.shape[1]]
-        horizontal = np.maximum(horizontal, shifted) if maximum else np.minimum(horizontal, shifted)
-    padded = np.pad(horizontal, ((pad, pad), (0, 0)), mode="constant")
-    result = horizontal if pad == 0 else (np.zeros_like(binary) if maximum else np.ones_like(binary))
-    for offset in range(kernel_size):
-        shifted = padded[offset:offset + binary.shape[0], :]
-        result = np.maximum(result, shifted) if maximum else np.minimum(result, shifted)
-    return result
-
-
-def erode(mask: np.ndarray, kernel_size: int = 3) -> np.ndarray:
-    """Binary erosion implemented with separable NumPy shifted slices."""
-    return _morphology(mask, kernel_size, maximum=False)
-
-
-def dilate(mask: np.ndarray, kernel_size: int = 3) -> np.ndarray:
-    """Binary dilation implemented with separable NumPy shifted slices."""
-    return _morphology(mask, kernel_size, maximum=True)
-
-
-def opening(mask: np.ndarray, kernel_size: int = 3) -> np.ndarray:
-    return dilate(erode(mask, kernel_size), kernel_size)
-
-
-def closing(mask: np.ndarray, kernel_size: int = 3) -> np.ndarray:
-    return erode(dilate(mask, kernel_size), kernel_size)
+    lower = np.asarray(lower, dtype=int).tolist()
+    upper = np.asarray(upper, dtype=int).tolist()
+    if channels.ndim == 3 and channels.shape[2] == 3 and lower[0] > upper[0]:
+        low_hue = cv2.inRange(channels, (lower[0], lower[1], lower[2]),(179, upper[1], upper[2]))
+        high_hue = cv2.inRange(channels, (0, lower[1], lower[2]),(upper[0], upper[1], upper[2]))
+        return cv2.bitwise_or(low_hue, high_hue)
+    return cv2.inRange(channels, tuple(lower), tuple(upper))
 
 
 def clean_mask(mask: np.ndarray) -> np.ndarray:
     """Remove isolated speckles, then fill small holes."""
-    return closing(opening(mask, 3), 3)
+    binary = (mask > 0).astype(np.uint8)
+    kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (3, 3))
+    opened = cv2.morphologyEx(binary, cv2.MORPH_OPEN, kernel,borderType=cv2.BORDER_CONSTANT, borderValue=0)
+    return cv2.morphologyEx(opened, cv2.MORPH_CLOSE, kernel,borderType=cv2.BORDER_CONSTANT, borderValue=0)
 
 
 @dataclass
@@ -103,90 +42,26 @@ class Detection:
     mask: np.ndarray
 
 
-def _components(mask: np.ndarray):
-    """Run-length union-find; Python iterates over runs, never pixels."""
-    binary = (mask > 0).astype(np.uint8)
-    height, _ = binary.shape
-    runs: list[tuple[int, int, int]] = []
-    row_ranges: list[tuple[int, int]] = []
-    for y in range(height):
-        first = len(runs)
-        padded = np.pad(binary[y], (1, 1))
-        changes = np.diff(padded.astype(np.int16))
-        starts = np.flatnonzero(changes == 1)
-        ends = np.flatnonzero(changes == -1) - 1
-        runs.extend((y, int(start), int(end)) for start, end in zip(starts, ends))
-        row_ranges.append((first, len(runs)))
-    if not runs:
-        return binary, runs, [], np.array([], dtype=np.int64)
-    parent = list(range(len(runs)))
-
-    def find(index: int) -> int:
-        while parent[index] != index:
-            parent[index] = parent[parent[index]]
-            index = parent[index]
-        return index
-
-    for y in range(1, height):
-        current_start, current_end = row_ranges[y]
-        previous_start, previous_end = row_ranges[y - 1]
-        i, j = current_start, previous_start
-        while i < current_end and j < previous_end:
-            _, cs, ce = runs[i]
-            _, ps, pe = runs[j]
-            if cs <= pe + 1 and ps <= ce + 1:
-                root_a, root_b = find(i), find(j)
-                if root_a != root_b:
-                    parent[root_b] = root_a
-            if ce < pe:
-                i += 1
-            else:
-                j += 1
-    areas = np.zeros(len(runs), dtype=np.int64)
-    for index, (_, start, end) in enumerate(runs):
-        areas[find(index)] += end - start + 1
-    return binary, runs, parent, areas
-
-
 def find_blobs(mask: np.ndarray, min_area: int = 1, limit: int = 8) -> list[Detection]:
-    """Return up to ``limit`` components, largest first, with exact moments."""
-    binary, runs, parent, areas = _components(mask)
-    if not runs:
-        return []
-
-    def find(index: int) -> int:
-        while parent[index] != index:
-            parent[index] = parent[parent[index]]
-            index = parent[index]
-        return index
-
-    roots = [int(root) for root in np.argsort(areas)[::-1] if areas[root] >= min_area]
-    # argsort contains every run label; only roots own an accumulated area.
-    unique_roots = []
-    for root in roots:
-        if find(root) == root and root not in unique_roots:
-            unique_roots.append(root)
-        if len(unique_roots) >= limit:
-            break
+    """Return up to ``limit`` connected components, largest first."""
+    binary = (mask > 0).astype(np.uint8)
+    count, labels, stats, centroids = cv2.connectedComponentsWithStats(binary, connectivity=8)
+    components = sorted(
+        (label for label in range(1, count) if stats[label, cv2.CC_STAT_AREA] >= min_area),
+        key=lambda label: stats[label, cv2.CC_STAT_AREA],
+        reverse=True,
+    )
     detections = []
-    for root in unique_roots:
-        component = np.zeros_like(binary)
-        for index, (y, start, end) in enumerate(runs):
-            if find(index) == root:
-                component[y, start:end + 1] = 1
-        ys, xs = np.nonzero(component)
+    for label in components[:limit]:
+        x, y, width, height, area = stats[label]
         detections.append(Detection(
-            (float(xs.mean()), float(ys.mean())),
-            (int(xs.min()), int(ys.min()), int(xs.max()), int(ys.max())),
-            int(xs.size), component,
+            (float(centroids[label, 0]), float(centroids[label, 1])),
+            (int(x), int(y), int(x + width - 1), int(y + height - 1)),
+            int(area),
+            (labels == label).astype(np.uint8),
         ))
     return detections
 
-
-def largest_blob(mask: np.ndarray, min_area: int = 1) -> Detection | None:
-    """Compatibility wrapper returning the largest connected component."""
-    blobs = find_blobs(mask, min_area, limit=1)
-    return blobs[0] if blobs else None
 
 
 def segment_pointer(
@@ -200,12 +75,13 @@ def segment_pointer(
     hsv = bgr_to_hsv(frame)
     raw = threshold_mask(hsv, lower, upper)
     cleaned = clean_mask(raw)
-
     # Opening alone preserves thin tips that open-close can remove. Raw mask is
     # a final fallback for a distant/small marker; min_area still rejects dust.
     candidates = find_blobs(cleaned, min_area)
     if not candidates:
-        candidates = find_blobs(opening(raw, 3), min_area)
+        kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (3, 3))
+        opened = cv2.morphologyEx(raw, cv2.MORPH_OPEN, kernel,borderType=cv2.BORDER_CONSTANT, borderValue=0)
+        candidates = find_blobs(opened, min_area)
     if not candidates:
         candidates = find_blobs(raw, min_area)
     if not candidates:
@@ -239,7 +115,7 @@ def _bounds_from_pixels(pixels: np.ndarray) -> tuple[list[int], list[int]]:
 
 
 def sample_hsv_bounds(frame: np.ndarray, x: int, y: int, radius: int = 6) -> tuple[list[int], list[int]]:
-    """Build safe HSV bounds from a patch selected in the GUI."""
+    """Build  safe HSV bounds from a patch selected in the GUI."""
     hsv = bgr_to_hsv(frame)
     height, width = hsv.shape[:2]
     x0, x1 = max(0, x - radius), min(width, x + radius + 1)
@@ -266,7 +142,7 @@ def auto_sample_marker(frame: np.ndarray):
             continue
         pixels = hsv[detection.mask > 0]
         compactness = detection.area / box_area
-        score = float(pixels[:, 1].mean()) * compactness * np.log1p(detection.area)
+        score = float(pixels[:, 1].mean()) * compactness
         if score > best_score:
             best, best_score = detection, score
     if best is None:
